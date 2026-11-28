@@ -346,9 +346,25 @@ def recover(case, provider_case, crash_after_claim=False):
         with case.node("receiver", admission=True, bootnode=address) as (endpoint, child):
             def completed():
                 admission = case.rpc(endpoint, "admin_canonicalProofAdmission", [case.report["blockHash"]])
+                if crash_after_claim and not case.report.get("resumedVerification") and admission:
+                    record = admission["status"]
+                    if record["state"] == "verifying":
+                        status = case.rpc(endpoint, "admin_canonicalProofStatus", [good_id])
+                        if status["state"] == "verifying":
+                            require(admission["nativeCanonical"] is False
+                                    and admission["statusIsAuthorization"] is False
+                                    and record["attempts"] == 2 and record["manifest"] == good_manifest
+                                    and status["verificationAttempts"] == 2 and status["result"] is None,
+                                    "unexpected resumed verification claim")
+                            native = unchanged_genesis(case, endpoint)
+                            case.report["resumedVerification"] = {"pid": child.pid, "observedAt": time.time(),
+                                "admission": admission, "intake": status, "native": native}
+                            case.save()
                 return admission if admission and admission["status"]["state"] == "complete" else None
 
             admission = case.wait(completed, child, timeout=1800)
+            require(not crash_after_claim or case.report.get("resumedVerification"),
+                    "resumed verification observation missed; retain this prefix without another signal")
             record = admission["status"]
             require(admission["nativeCanonical"] is True and admission["statusIsAuthorization"] is False
                     and record["attempts"] == 2 and record["manifest"] == good_manifest

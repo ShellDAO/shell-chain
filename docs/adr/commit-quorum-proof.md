@@ -2073,3 +2073,33 @@ recovery copy and its honest-provider copy to resume the same command. Success
 prints `liveWalletPeerRecoveryComplete: true`. This ordinary mixed recovery
 does not establish forced process loss, other signer histories or public
 network activation.
+
+### Process loss during mixed recovery
+
+Use the original completed mixed refusal case and a new recovery directory.
+The optional POSIX check additionally needs `rocksdict==0.3.29`, as described
+in the earlier process-loss workflow:
+
+```sh
+python3 tools/check-live-wallet-peer-refusal.py \
+  target/release/shell-node live-mixed-wallet-case \
+  live-mixed-tamper-case live-mixed-peer-refusal-case \
+  --recover-root live-mixed-peer-crash-case --crash-after-claim
+```
+
+The helper terminates only its own recipient once, after observing candidate
+attempt 2, complete authentic bytes, proof `Verifying` attempt 1 with no result,
+and unchanged genesis. Before restarting, it independently checks the closed
+database's source body, Native rows, durable claim and both artifacts' chunks.
+The reopened recipient must expose proof `Verifying` attempt 2 while still at
+genesis; this intermediate observation is retained as `resumedVerification`.
+It must then fully verify both QC signatures, execute/import/finalize block 1,
+and preserve the original Native result after a cold reopen. The old bad
+artifact and failed transfer must remain unchanged throughout.
+
+Keep the new directory to resume the identical command. A missed or
+inconclusive observation retains the case and cannot trigger another signal.
+A completed ordinary recovery is a separate case. This checks a durable
+verification claim/dispatch boundary that can include payload loading, and
+does not establish an exact inner-proof instruction, power-loss durability,
+other host/resource profiles or public network activation.
