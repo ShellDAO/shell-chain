@@ -2041,6 +2041,35 @@ with only unverified `Ready` bad bytes throughout.
 Retain the new directory and repeat the identical command to resume. Success
 prints `liveWalletPeerRefusalComplete: true`. No new proof graph or change to
 activation, object/cache bounds or source controls is required. This qualifies
-the stated mixed profile and failure path; mixed correct-manifest recovery,
-process-loss boundaries, other signer configurations and public network
+the stated mixed profile and failure path; process-loss boundaries, other
+signer configurations and public network
 activation require their own acceptance.
+
+### Recovering the failed mixed recipient from the authentic peer
+
+Keep the completed mixed refusal case closed and reuse the same recovery entry:
+
+```sh
+python3 tools/check-live-wallet-peer-refusal.py \
+  target/release/shell-node live-mixed-wallet-case \
+  live-mixed-tamper-case live-mixed-peer-refusal-case \
+  --recover-root live-mixed-peer-recovery-case
+```
+
+The new copy must retain the failed candidate, rejected decoder-nonce artifact,
+failed transfer and genesis state before connecting to a distinct authentic
+peer. Its second allowed manifest attempt must automatically fetch the correct
+version-2 artifact, fully verify both QC signatures, execute the wallet
+transaction and import/finalize block 1. Receipts, balances, nonces and gas
+reward must match the original independent Native result. The co-authority's
+funded account must also match that reference.
+
+A cold reopen must retain the complete candidate, verified good artifact,
+rejected bad artifact and correct Native state. The old failed transfer and
+bad verification counter must remain unchanged. The original full graph and
+source controls are reused, with no manual recipient upload, Native fallback,
+reset or increase to the two-manifest/object/cache bounds. Retain both the
+recovery copy and its honest-provider copy to resume the same command. Success
+prints `liveWalletPeerRecoveryComplete: true`. This ordinary mixed recovery
+does not establish forced process loss, other signer histories or public
+network activation.
