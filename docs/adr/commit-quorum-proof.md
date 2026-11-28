@@ -2011,3 +2011,36 @@ and resume the same command after interruption; success prints
 mutation in this local mixed profile; automatic malicious-peer admission,
 other proof fields, resource profiles and public releases require separate
 acceptance.
+
+### Unverified mixed quorum bytes through automatic peer admission
+
+Keep the complete mixed wallet and its completed inner-tamper case closed:
+
+```sh
+python3 tools/check-live-wallet-peer-refusal.py \
+  target/release/shell-node live-mixed-wallet-case \
+  live-mixed-tamper-case live-mixed-peer-refusal-case
+```
+
+Use the same Python requirements as the preceding peer-refusal workflow. The
+tool copies the original independent Native1 database without its authentic
+proof intake, and uploads the matching version-2 decoder-nonce mutant to
+`Ready` without local verification. A fresh opt-in recipient must discover and
+pull those bytes through real authenticated peers. Its candidate and proof
+intake must fail with the inner ML-DSA signature decoder query-seed proof-of-work
+error; decoding, transport or quota refusal does not satisfy the check.
+
+The recipient must retain genesis head/finality, no block-1 receipt, unchanged
+wallet balances/nonces and the funded co-authority account. A separate process
+reopens that failed recipient and must retain the same rejection without
+another cryptographic attempt. An independent default-off recipient must import
+the authentic block using Native validation, match its receipts and accounts,
+and preserve that result after a cold restart. The provider must remain Native1
+with only unverified `Ready` bad bytes throughout.
+
+Retain the new directory and repeat the identical command to resume. Success
+prints `liveWalletPeerRefusalComplete: true`. No new proof graph or change to
+activation, object/cache bounds or source controls is required. This qualifies
+the stated mixed profile and failure path; mixed correct-manifest recovery,
+process-loss boundaries, other signer configurations and public network
+activation require their own acceptance.

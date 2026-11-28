@@ -2,7 +2,7 @@
 """Pull an unverified Ready artifact over real peers without granting Native writes.
 
 Requires Python 3.11+, blake3 1.0.8, a matching rocksdb/libp2p shell-node,
-a complete live SLH sender/proposer wallet case, and its completed inner-tamper
+a complete live SLH sender/proposer or mixed quorum wallet case and its inner-tamper
 case. Creates a separate copy of the original default-off Native peer. Keeps
 all inputs and state; resume using the same command without regenerating proofs.
 """
@@ -26,6 +26,19 @@ CHUNK = 256 * 1024
 INNER_ERROR = "BLAKE3 compression verification: QuerySeedProofOfWorkVerificationFailed"
 
 
+def inner_error(case):
+    return ("signature encoding: decoder verification: QuerySeedProofOfWorkVerificationFailed"
+            if case.report.get("mixedWeighted") else INNER_ERROR)
+
+
+def unchanged_cosigner(case, endpoint):
+    if case.report.get("mixedWeighted"):
+        account = [case.rpc(endpoint, method, [case.report["cosigner"], "latest"])
+                   for method in ["eth_getBalance", "eth_getTransactionCount"]]
+        require(account == [hex(wallet.INITIAL), "0x0"], "peer proof changed co-authority account")
+        return account
+
+
 def unchanged_genesis(case, endpoint):
     snapshot = case.snapshot(endpoint, "0x0")
     require(snapshot["head"] == "0x0" and snapshot["block"]["hash"] == case.report["genesisHash"]
@@ -35,6 +48,7 @@ def unchanged_genesis(case, endpoint):
     require(case.rpc(endpoint, "eth_getTransactionReceipt", [case.report["transaction"]]) is None
             and case.rpc(endpoint, "eth_getBlockByNumber", ["0x1", False]) is None,
             "bad proof published a canonical block or receipt")
+    unchanged_cosigner(case, endpoint)
     return snapshot
 
 
@@ -44,19 +58,21 @@ def check_failure(case, endpoint, admission):
     record = admission["status"]
     require(record["state"] == "failed" and record["manifest"] == case.report["badManifest"]
             and record["peer"] == case.report["providerNodeInfo"]["id"]
-            and INNER_ERROR in (record.get("error") or ""), "actual peer inner verification refusal absent")
+            and inner_error(case) in (record.get("error") or ""), "actual peer inner verification refusal absent")
     intake = case.rpc(endpoint, "admin_canonicalProofStatus", [case.report["badProofId"]])
     require(intake["state"] == "rejected" and intake["result"] is None
             and intake["manifest"] == case.report["badManifest"]
             and intake["receivedBytes"] == case.report["badManifest"]["totalBytes"]
             and intake["nextChunk"] == (intake["receivedBytes"] + CHUNK - 1) // CHUNK
-            and INNER_ERROR in (intake.get("error") or ""), "actual peer intake/refusal mismatch")
+            and inner_error(case) in (intake.get("error") or ""), "actual peer intake/refusal mismatch")
     return intake
 
 
 def exercise(case, manifest, payload):
-    require(case.proof_kind == "sender-proposer" and case.algorithm == "slhdsa", "actual SLH sender/proposer case required")
-    require(manifest["blockHash"] == case.report["blockHash"] and manifest["version"] == 1
+    mixed = case.proof_kind == "quorum" and case.report.get("mixedWeighted")
+    require((case.proof_kind == "sender-proposer" and case.algorithm == "slhdsa") or mixed,
+            "actual SLH sender/proposer or mixed quorum case required")
+    require(manifest["blockHash"] == case.report["blockHash"] and manifest["version"] == (2 if mixed else 1)
             and manifest["chainId"] == 1337 and manifest["genesisHash"] == case.report["genesisHash"]
             and manifest["totalBytes"] == len(payload)
             and manifest["payloadHash"] == "0x" + blake3.blake3(payload).hexdigest(),
@@ -70,6 +86,7 @@ def exercise(case, manifest, payload):
                                       "--chain-id", "1337", "--network", "dev"])
     with case.node("receiver") as (provider, child):
         require(case.snapshot(provider) == case.report["liveState"], "provider copy differs from independently executed Native1")
+        unchanged_cosigner(case, provider)
         if not case.report.get("providerReady"):
             case.report["providerOriginalProofAbsent"] = case.rpc(
                 provider, "admin_canonicalProofStatus", [case.report["proofId"]], reject=True)
@@ -111,6 +128,7 @@ def exercise(case, manifest, payload):
             case.report["peerFetch"] = case.rpc(endpoint, "admin_canonicalProofFetchStatus", [case.report["badProofId"]])
             require(case.snapshot(endpoint, "0x0") == baseline, "failed peer proof wrote Native state")
             case.report["freshGenesis"] = unchanged_genesis(case, endpoint)
+            case.report["freshCosigner"] = unchanged_cosigner(case, endpoint)
             case.save()
         with case.node("control", bootnode=address) as (endpoint, receiver):
             case.wait(lambda: case.rpc(endpoint, "eth_blockNumber") == "0x1", receiver)
@@ -122,8 +140,10 @@ def exercise(case, manifest, payload):
             require(case.rpc(endpoint, "admin_canonicalProofAdmission", [case.report["blockHash"]]) is None
                     and case.production(endpoint) is None, "default-off control consumed or produced a proof")
             case.report["controlNative"] = actual
+            case.report["controlCosigner"] = unchanged_cosigner(case, endpoint)
             case.save()
         require(case.snapshot(provider) == case.report["liveState"], "Ready advertisement changed provider Native state")
+        unchanged_cosigner(case, provider)
         require(case.rpc(provider, "admin_canonicalProofStatus", [case.report["badProofId"]]) == upload,
                 "provider unexpectedly verified or changed its Ready artifact")
     with case.node("fresh", admission=True) as (endpoint, receiver):
@@ -132,7 +152,17 @@ def exercise(case, manifest, payload):
         cold = check_failure(case, endpoint, admission)
         require(cold == case.report["peerRejectedIntake"], "cold failure metadata unexpectedly changed")
         require(unchanged_genesis(case, endpoint) == case.report["freshGenesis"], "cold rejected receiver changed Native0")
+        require(unchanged_cosigner(case, endpoint) == case.report["freshCosigner"], "cold co-authority account changed")
         case.save()
+    if mixed:
+        with case.node("control") as (endpoint, receiver):
+            actual = case.snapshot(endpoint)
+            case.check_state(actual)
+            require(actual == case.report["controlNative"], "cold independent Native1 control changed")
+            require(unchanged_cosigner(case, endpoint) == case.report["controlCosigner"],
+                    "cold independent co-authority account changed")
+            case.report["coldControlNative"] = actual
+            case.save()
     case.report["peerRefusalComplete"] = True
     case.save()
 
