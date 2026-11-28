@@ -2103,3 +2103,37 @@ A completed ordinary recovery is a separate case. This checks a durable
 verification claim/dispatch boundary that can include payload loading, and
 does not establish an exact inner-proof instruction, power-loss durability,
 other host/resource profiles or public network activation.
+
+### Live sender/proposer proof under a mixed committee
+
+The same wallet entry can select the sender/proposer artifact for a new mixed
+SLH/ML-DSA-65 committee. Keep it separate from the quorum-artifact case:
+
+```sh
+python3 tools/check-live-wallet-quorum.py \
+  target/release/shell-node live-mixed-sender-case \
+  --mixed-weighted --proof-kind sender-proposer --stop-after-partial
+python3 tools/check-live-wallet-quorum.py \
+  target/release/shell-node live-mixed-sender-case --resume
+```
+
+Both actual authorities must finalize the signed wallet transfer; the primary's
+weight 2 alone cannot finalize a committee of total weight 3. The first command
+retains the genuine source, two proved components, original encrypted keys and
+Native receipts/accounts. This partial checkpoint is not a complete artifact
+or proof-admission result. The second command must finish only the missing
+components, fully verify the sender/proposer artifact, and require independent
+Native and proof-admitted peers plus hot/cold historical execution checks.
+
+This proof establishes one wallet sender signature and the proposer signature
+in AIR. Its captured two-signature committee certificate still undergoes Native
+quorum validation; this is not the separate artifact proving both QC signatures
+in AIR. Sender and quorum production remain separate workers, with the original
+activation and byte/cache bounds. Do not relabel an existing saved proof kind.
+
+If initialization stopped after all keys were generated but before genesis,
+resume the same directory: recorded successful generation and current inspected
+addresses must agree before those keys are reused. Incomplete or unrecognized
+controls are refused without replacement. Retain every checkpoint after a
+failure; completion requires `liveWalletSenderProposerComplete: true` and all
+of the stated business endpoints, not the partial-source message.

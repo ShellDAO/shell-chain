@@ -225,19 +225,28 @@ class Case:
     def initialize(self):
         if self.report.get("initialized"):
             return
-        require(not any((self.root / n).exists() for n in ["password", "validator.json", "genesis.json"]),
-                "partial initialization present; inspect it instead of replacing controls")
-        password = os.open(self.root / "password", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(password, "w") as stream:
-            stream.write(secrets.token_urlsafe(32) + "\n")
         names = ["validator", "recipient"] + (["cosigner"] if self.report.get("mixedWeighted") else [])
+        retained_keys = ((self.root / "password").is_file() and not (self.root / "genesis.json").exists()
+                         and all((self.root / (name + ".json")).is_file() and self.report.get(name)
+                                 and any(row["label"] == name + "-generate" and row.get("exitCode") == 0
+                                         for row in self.report["commands"]) for name in names))
+        require(retained_keys or not any((self.root / n).exists()
+                                        for n in ["password", "genesis.json", *[name + ".json" for name in names]]),
+                "partial initialization present; inspect it instead of replacing controls")
+        if not retained_keys:
+            password = os.open(self.root / "password", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(password, "w") as stream:
+                stream.write(secrets.token_urlsafe(32) + "\n")
         for name in names:
-            self.run(name + "-generate", ["--password-file", "password", "key", "generate",
-                     "--algorithm", self.algorithm if name == "validator" else "mldsa65",
-                     "--output", name + ".json"])
+            if not retained_keys:
+                self.run(name + "-generate", ["--password-file", "password", "key", "generate",
+                         "--algorithm", self.algorithm if name == "validator" else "mldsa65",
+                         "--output", name + ".json"])
             text = self.run(name + "-inspect", ["key", "inspect", name + ".json"])
             address = re.search(r"Address:\s+(0x[0-9a-f]{64})", text)
             require(address, "key inspect did not return a full-width address")
+            require(not retained_keys or self.report[name] == address.group(1),
+                    "retained key differs from its completed generation receipt")
             self.report[name] = address.group(1)
         require(len({self.report[name] for name in names}) == len(names), "distinct generated identities required")
         genesis = {"chain_id": 1337, "chain_name": "shell-local", "network_type": "Dev",
@@ -249,7 +258,7 @@ class Case:
                    "block_commitment_height": 1, "native_address_context_height": 1,
                    "fee_accounting_activation_height": 1}
         if self.report.get("mixedWeighted"):
-            require(self.algorithm == "slhdsa" and self.proof_kind == "quorum", "mixed SLH/MLDSA quorum mode required")
+            require(self.algorithm == "slhdsa", "mixed SLH/MLDSA committee requires an SLH primary")
             genesis["consensus"]["authorities"].append(self.report["cosigner"])
             genesis["consensus"]["authority_pubkeys"].append(
                 "0x" + json.loads((self.root / "cosigner.json").read_text())["public_key"].removeprefix("0x"))
@@ -705,13 +714,13 @@ def main():
                         help="Signature proof role; new cases default to quorum, resume keeps the saved role")
     parser.add_argument("--stop-after-partial", action="store_true", help="Retain the first two genuine components for later resume")
     parser.add_argument("--mixed-weighted", action="store_true",
-                        help="New SLH/MLDSA quorum case with weights2/1; both actual authorities must finalize")
+                        help="New SLH/MLDSA committee with weights2/1; both actual authorities must finalize")
     parser.add_argument("--history-after-advance", type=Path, metavar="COPY_ROOT",
                         help="With --resume, clone a closed complete case and verify old proof after a real later transaction")
     args = parser.parse_args()
     require(not args.mixed_weighted or (args.validator_algorithm in [None, "slhdsa"]
-            and args.proof_kind in [None, "quorum"] and not args.history_after_advance),
-            "mixed weighted mode requires SLH authority/quorum and no history-advance copy")
+            and not args.history_after_advance),
+            "mixed weighted mode requires SLH authority and no history-advance copy")
     binary, root = args.binary.resolve(strict=True), args.root.absolute()
     if args.history_after_advance:
         require(args.resume and not args.stop_after_partial, "history advance requires a complete --resume source")
