@@ -28,7 +28,7 @@ INNER_ERROR = "BLAKE3 compression verification: QuerySeedProofOfWorkVerification
 
 def inner_error(case):
     return ("signature encoding: decoder verification: QuerySeedProofOfWorkVerificationFailed"
-            if case.report.get("mixedWeighted") else INNER_ERROR)
+            if case.proof_kind == "quorum" and case.report.get("mixedWeighted") else INNER_ERROR)
 
 
 def unchanged_cosigner(case, endpoint):

@@ -2131,6 +2131,29 @@ quorum validation; this is not the separate artifact proving both QC signatures
 in AIR. Sender and quorum production remain separate workers, with the original
 activation and byte/cache bounds. Do not relabel an existing saved proof kind.
 
+The same sender/proposer artifact can exercise history and inner-proof refusal:
+
+```sh
+python3 tools/check-live-wallet-quorum.py \
+  target/release/shell-node live-mixed-sender-case --resume \
+  --history-after-advance live-mixed-sender-history-case
+python3 tools/check-live-wallet-tamper.py \
+  target/release/shell-node live-mixed-sender-history-case \
+  live-mixed-sender-tamper-case
+python3 tools/check-live-wallet-peer-refusal.py \
+  target/release/shell-node live-mixed-sender-case \
+  live-mixed-sender-tamper-case live-mixed-sender-peer-refusal-case
+```
+
+Use new directories for the history, tamper and peer cases. The tamper entry
+recomputes the certificate and payload hashes after changing an inner proof bit.
+The peer entry must receive the complete unverified artifact, reject its inner
+BLAKE3 compression proof, and preserve the recipient's genesis state after a
+restart. Its independent default-off control must still import and finalize
+the authentic wallet block. The expected cryptographic refusal follows the
+artifact's proof kind: a mixed committee does not turn a sender/proposer
+artifact into a quorum signature decoder proof.
+
 If initialization stopped after all keys were generated but before genesis,
 resume the same directory: recorded successful generation and current inspected
 addresses must agree before those keys are reused. Incomplete or unrecognized
