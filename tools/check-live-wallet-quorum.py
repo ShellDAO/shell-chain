@@ -94,7 +94,7 @@ def history_copy(binary, source, destination, store_name="receiver"):
 
 
 class Case:
-    def __init__(self, binary, root, resume, algorithm=None, proof_kind=None):
+    def __init__(self, binary, root, resume, algorithm=None, proof_kind=None, wallet_signer=None):
         self.binary, self.root = binary, root
         self.path = root / "result.json"
         self.report = json.loads(self.path.read_text()) if resume else {"complete": False, "commands": []}
@@ -112,6 +112,16 @@ class Case:
         self.proof_kind = stored_kind if resume else (proof_kind or "quorum")
         if not resume:
             self.report["proofKind"] = self.proof_kind
+        stored_signer = self.report.get("walletSigner", "validator")
+        require(stored_signer in ["validator", "cosigner"], "unsupported saved wallet signer")
+        require(not resume or wallet_signer in [None, stored_signer],
+                "cannot change wallet signer when resuming a retained case")
+        self.wallet_signer = stored_signer if resume else (wallet_signer or "validator")
+        require(self.wallet_signer in ["validator", "cosigner"], "unsupported wallet signer")
+        require(not resume or self.wallet_signer != "cosigner" or self.report.get("mixedWeighted"),
+                "cosigner wallet requires a mixed committee")
+        if not resume:
+            self.report["walletSigner"] = self.wallet_signer
         actual = digest(binary)
         require(self.report.get("binarySHA256", actual) == actual,
                 "binary changed; inspect the retained prefix before selecting recovery")
@@ -223,6 +233,8 @@ class Case:
             time.sleep(1)
 
     def initialize(self):
+        require(self.wallet_signer != "cosigner" or self.report.get("mixedWeighted"),
+                "cosigner wallet requires a mixed committee")
         if self.report.get("initialized"):
             return
         names = ["validator", "recipient"] + (["cosigner"] if self.report.get("mixedWeighted") else [])
@@ -309,22 +321,54 @@ class Case:
                 "finalized": self.rpc(endpoint, "eth_getBlockByNumber", ["finalized", False])["hash"],
                 "head": self.rpc(endpoint, "eth_blockNumber")}
 
+    def co_account(self, endpoint):
+        return ([self.rpc(endpoint, method, [self.report["cosigner"], "latest"])
+                 for method in ["eth_getBalance", "eth_getTransactionCount"]]
+                if self.report.get("mixedWeighted") else None)
+
+    def expected_co_state(self):
+        if not self.report.get("mixedWeighted"):
+            return None
+        receipt = self.report["liveState"]["receipts"][0]
+        fee = int(receipt["gasUsed"], 16) * int(receipt["effectiveGasPrice"], 16)
+        return ([hex(INITIAL - VALUE - fee), "0x1"] if self.wallet_signer == "cosigner"
+                else [hex(INITIAL), "0x0"])
+
+    def check_co_state(self, endpoint):
+        require(self.co_account(endpoint) == self.expected_co_state(),
+                "co-authority wallet balance or nonce mismatch")
+
+    def check_rejections(self, endpoint):
+        before, co_before = self.snapshot(endpoint), self.co_account(endpoint)
+        if not self.report.get("malformedRejection"):
+            self.report["malformedRejection"] = self.rpc(endpoint, "eth_sendRawTransaction", ["0x00"], reject=True)
+        if not any(row["label"] == "wallet-stale-nonce" and row.get("exitCode") == 1
+                   for row in self.report["commands"]):
+            self.run("wallet-stale-nonce", ["tx", "send", "--to", self.report["recipient"], "--value", str(VALUE),
+                     "--keystore", self.wallet_signer + ".json", "--password-file", "password", "--rpc-url", endpoint,
+                     "--nonce", "0", "--gas-limit", "21000"], expected=1)
+        require(self.snapshot(endpoint) == before and self.co_account(endpoint) == co_before,
+                "rejected transaction changed current state")
+
     def check_state(self, snapshot):
         block, receipts = snapshot["block"], snapshot["receipts"]
         require(block and block["number"] == "0x1" and snapshot["head"] == "0x1"
                 and snapshot["finalized"] == block["hash"], "expected exactly one finalized live block")
-        require([int(v, 16) for v in snapshot["balances"]] == [INITIAL - VALUE, VALUE]
-                and snapshot["nonces"] == ["0x1", "0x0"], "value, gas reward or nonce mismatch")
         require(len(receipts) == 2 and all(v["status"] == "0x1" for v in receipts),
                 "actual transfer and gas-reward receipts required")
         require(receipts[0]["transactionHash"] == self.report["transaction"]
                 and receipts[0]["to"] == self.report["recipient"]
-                and receipts[0]["from"] == self.report["validator"]
+                and receipts[0]["from"] == self.report[self.wallet_signer]
                 and int(receipts[0]["gasUsed"], 16) > 0, "wallet receipt identity or gas mismatch")
         fee = int(receipts[0]["gasUsed"], 16) * int(receipts[0]["effectiveGasPrice"], 16)
+        co_pays = self.wallet_signer == "cosigner"
+        require([int(v, 16) for v in snapshot["balances"]]
+                == [INITIAL + fee if co_pays else INITIAL - VALUE, VALUE]
+                and snapshot["nonces"] == ["0x0" if co_pays else "0x1", "0x0"],
+                "value, gas reward or nonce mismatch")
         reward = next(t for t in block["transactions"] if t.get("rewardKind") == "blockGasReward")
         require(fee > 0 and int(reward["value"], 16) == fee
-                and reward["to"] == self.report["validator"]
+                and reward["to"] == block["miner"] == self.report["validator"]
                 and receipts[1]["transactionHash"] == reward["hash"]
                 and receipts[1]["gasUsed"] == "0x0", "effective fee/reward reconciliation failed")
 
@@ -378,7 +422,7 @@ class Case:
                                           for method in ["eth_getBalance", "eth_getTransactionCount"]],
                         "wrong registered sender was not refused unchanged")
             text = self.run("wallet-send", ["tx", "send", "--to", self.report["recipient"], "--value", str(VALUE),
-                            "--keystore", "validator.json", "--password-file", "password", "--rpc-url", endpoint])
+                            "--keystore", self.wallet_signer + ".json", "--password-file", "password", "--rpc-url", endpoint])
             hashes = re.findall(r"^0x[0-9a-f]{64}$", text, flags=re.MULTILINE)
             require(len(hashes) == 1, "wallet did not return one transaction hash")
             self.report["transaction"] = hashes[0]
@@ -413,16 +457,16 @@ class Case:
                 require(self.snapshot(co_endpoint) == actual, "mixed co-authority Native result mismatch")
                 self.report["cosignerNative"] = self.snapshot(co_endpoint)
                 self.report["cosignerBalance"] = self.rpc(co_endpoint, "eth_getBalance", [self.report["cosigner"], "latest"])
-                require(int(self.report["cosignerBalance"], 16) == INITIAL, "mixed co-authority account changed")
+                nonce = self.rpc(co_endpoint, "eth_getTransactionCount", [self.report["cosigner"], "latest"])
+                self.report["cosignerNonce"] = nonce
+                require([self.report["cosignerBalance"], nonce]
+                        == self.expected_co_state(),
+                        "mixed co-authority wallet balance or nonce mismatch")
                 self.check_scheme()
             self.save()
             self.check_state(actual)
             require(self.report["liveCertificate"].get("certificate"), "live QC was not persisted")
-            self.report["malformedRejection"] = self.rpc(endpoint, "eth_sendRawTransaction", ["0x00"], reject=True)
-            self.run("wallet-stale-nonce", ["tx", "send", "--to", self.report["recipient"], "--value", str(VALUE),
-                     "--keystore", "validator.json", "--password-file", "password", "--rpc-url", endpoint,
-                     "--nonce", "0", "--gas-limit", "21000"], expected=1)
-            require(self.snapshot(endpoint) == actual, "rejected transaction changed current state")
+            self.check_rejections(endpoint)
             def paused():
                 status = self.production(endpoint)
                 return status if status and status["state"] == "paused" else None
@@ -435,7 +479,8 @@ class Case:
 
     def cold_mixed_source(self):
         if not self.report.get("mixedWeighted") or (self.report.get("coldMixedSource")
-                                                    and self.report.get("coldMixedCosignerNonce") == "0x0"):
+                                                    and self.report.get("coldMixedCosignerNonce")
+                                                    == ("0x1" if self.wallet_signer == "cosigner" else "0x0")):
             return
         with self.node("provider") as (endpoint, child):
             require(self.snapshot(endpoint) == self.report["liveState"], "mixed Native state lost on cold restart")
@@ -451,7 +496,12 @@ class Case:
             require(self.rpc(endpoint, "eth_getBalance", [self.report["cosigner"], "latest"])
                     == self.report["cosignerBalance"], "mixed co-authority account changed on cold restart")
             nonce = self.rpc(endpoint, "eth_getTransactionCount", [self.report["cosigner"], "latest"])
-            require(nonce == "0x0", "mixed co-authority nonce changed without its own transaction")
+            require(nonce == ("0x1" if self.wallet_signer == "cosigner" else "0x0"),
+                    "mixed co-authority wallet nonce mismatch")
+            self.report["cosignerNonce"] = nonce
+            self.check_state(self.report["liveState"])
+            self.check_co_state(endpoint)
+            self.check_rejections(endpoint)
             self.report["coldMixedCosignerNonce"] = nonce
             self.report["coldMixedSource"] = status
             self.save()
@@ -471,6 +521,7 @@ class Case:
                 require(status["sourceHash"] == old["sourceHash"], "immutable source changed on restart")
                 self.report["production"] = status
                 require(self.snapshot(endpoint) == self.report["liveState"], "proof generation changed Native state")
+                self.check_co_state(endpoint)
                 if status["state"] == "complete":
                     manifest = status["manifest"]
                     version = 2 if self.proof_kind == "quorum" else 1
@@ -558,6 +609,7 @@ class Case:
                         actual = self.snapshot(endpoint)
                         self.check_state(actual)
                         require(actual == self.report["liveState"], name + " differs from live validator state")
+                        self.check_co_state(endpoint)
                         admission = self.rpc(endpoint, "admin_canonicalProofAdmission", [self.report["blockHash"]])
                         self.report[name + "Admission"] = admission
                         if name == "native":
@@ -568,6 +620,7 @@ class Case:
                             hot = self.verify_history(endpoint, child, "hot")
                             require(hot["state"] == "verified", "hot historical proof verification failed")
                             require(self.snapshot(endpoint) == actual, "historical verification wrote Native state")
+                            self.check_co_state(endpoint)
                             self.report["hotVerification"] = hot
                         self.save()
                 self.report["peersComplete"] = True
@@ -577,6 +630,7 @@ class Case:
             cold = self.verify_history(endpoint, child, "cold")
             require(cold["state"] == "verified" and self.snapshot(endpoint) == before
                     and before == self.report["liveState"], "cold proof replay changed state or receipts")
+            self.check_co_state(endpoint)
             self.report["coldVerification"] = cold
             self.save()
 
@@ -588,9 +642,7 @@ class Case:
             return
         mixed = self.report.get("mixedWeighted", False)
 
-        def co_account(endpoint):
-            return ([self.rpc(endpoint, method, [self.report["cosigner"], "latest"])
-                     for method in ["eth_getBalance", "eth_getTransactionCount"]] if mixed else None)
+        co_account = self.co_account
 
         with contextlib.ExitStack() as peers, self.node("receiver", role="validator-prover") as (endpoint, child):
             if mixed:
@@ -610,12 +662,12 @@ class Case:
                 require(self.snapshot(endpoint) == self.report["liveState"], "copy differs from original Native state")
                 if mixed:
                     require(self.snapshot(co_endpoint) == self.report["liveState"]
-                            and co_account(endpoint) == co_account(co_endpoint) == [self.report["cosignerBalance"], "0x0"],
+                            and co_account(endpoint) == co_account(co_endpoint) == self.expected_co_state(),
                             "copied co-authority differs from original finalized Native1")
                 self.report["advanceSubmitted"] = True
                 self.save()
                 text = self.run("wallet-advance", ["tx", "send", "--to", self.report["recipient"],
-                                "--value", str(VALUE), "--keystore", "validator.json", "--password-file", "password",
+                                "--value", str(VALUE), "--keystore", self.wallet_signer + ".json", "--password-file", "password",
                                 "--rpc-url", endpoint])
                 hashes = re.findall(r"^0x[0-9a-f]{64}$", text, flags=re.MULTILINE)
                 require(len(hashes) == 1, "advance wallet did not return one transaction hash")
@@ -635,11 +687,12 @@ class Case:
                     and current["block"]["hash"] == receipt["blockHash"]
                     and current["block"]["parentHash"] == self.report["blockHash"]
                     and current["block"]["stateRoot"] != old["block"]["stateRoot"]
-                    and current["nonces"] == ["0x2", "0x0"], "current Native state did not really advance")
+                    and current["nonces"] == ["0x0" if self.wallet_signer == "cosigner" else "0x2", "0x0"],
+                    "current Native state did not really advance")
             receipts = current["receipts"]
             require(len(receipts) == 2 and all(x["status"] == "0x1" for x in receipts)
                     and receipts[0]["transactionHash"] == self.report["advancedTransaction"]
-                    and receipts[0]["from"] == self.report["validator"]
+                    and receipts[0]["from"] == self.report[self.wallet_signer]
                     and receipts[0]["to"] == self.report["recipient"],
                     "second-block receipts mismatch")
             fee = int(receipts[0]["gasUsed"], 16) * int(receipts[0]["effectiveGasPrice"], 16)
@@ -649,12 +702,18 @@ class Case:
             require(fee > 0 and int(reward["value"], 16) == fee and reward["to"] == proposer and proposer in authorities
                     and receipts[1]["transactionHash"] == reward["hash"] and receipts[1]["gasUsed"] == "0x0",
                     "second-block fee/reward mismatch")
-            sender_balance = INITIAL - 2 * VALUE - fee + (fee if proposer == self.report["validator"] else 0)
-            require([int(x, 16) for x in current["balances"]] == [sender_balance, 2 * VALUE],
+            primary_balance = int(self.report["liveState"]["balances"][0], 16)
+            if self.wallet_signer == "validator":
+                primary_balance -= VALUE + fee
+            primary_balance += fee if proposer == self.report["validator"] else 0
+            require([int(x, 16) for x in current["balances"]] == [primary_balance, 2 * VALUE],
                     "advanced sender value/fee balance mismatch")
             if mixed:
-                expected_co = [hex(int(self.report["cosignerBalance"], 16)
-                                   + (fee if proposer == self.report["cosigner"] else 0)), "0x0"]
+                co_balance = int(self.report["cosignerBalance"], 16)
+                if self.wallet_signer == "cosigner":
+                    co_balance -= VALUE + fee
+                co_balance += fee if proposer == self.report["cosigner"] else 0
+                expected_co = [hex(co_balance), "0x2" if self.wallet_signer == "cosigner" else "0x0"]
                 require(co_account(endpoint) == expected_co, "advanced co-authority fee/nonce mismatch")
                 self.wait(lambda: self.rpc(co_endpoint, "eth_getBlockByNumber", ["finalized", False])["hash"]
                           == receipt["blockHash"], co_child, timeout=120)
@@ -679,7 +738,7 @@ class Case:
             self.report["unknownProofRejection"] = self.rpc(endpoint, "admin_verifyCanonicalProof",
                                                           ["0x" + "00" * 32, True], reject=True)
             self.run("wallet-advanced-stale-nonce", ["tx", "send", "--to", self.report["recipient"],
-                     "--value", str(VALUE), "--keystore", "validator.json", "--password-file", "password",
+                     "--value", str(VALUE), "--keystore", self.wallet_signer + ".json", "--password-file", "password",
                      "--rpc-url", endpoint, "--nonce", "1", "--gas-limit", "21000"], expected=1)
             require(self.snapshot(endpoint, "0x2") == current
                     and (not mixed or co_account(endpoint) == self.report["advancedCosignerState"]),
@@ -709,7 +768,9 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--validator-algorithm", choices=["mldsa65", "slhdsa"],
-                        help="Authority and wallet sender scheme; new cases default to mldsa65, resume keeps the saved scheme")
+                        help="Primary authority scheme; new cases default to mldsa65, resume keeps the saved scheme")
+    parser.add_argument("--wallet-signer", choices=["validator", "cosigner"],
+                        help="Funded wallet key; defaults to validator, cosigner requires a mixed committee; resume is immutable")
     parser.add_argument("--proof-kind", choices=["quorum", "sender-proposer"],
                         help="Signature proof role; new cases default to quorum, resume keeps the saved role")
     parser.add_argument("--stop-after-partial", action="store_true", help="Retain the first two genuine components for later resume")
@@ -721,15 +782,17 @@ def main():
     require(not args.mixed_weighted or (args.validator_algorithm in [None, "slhdsa"]
             and not args.history_after_advance),
             "mixed weighted mode requires SLH authority and no history-advance copy")
+    require(args.resume or args.wallet_signer != "cosigner" or args.mixed_weighted,
+            "cosigner wallet requires a new mixed committee, or resume its saved role")
     binary, root = args.binary.resolve(strict=True), args.root.absolute()
     if args.history_after_advance:
         require(args.resume and not args.stop_after_partial, "history advance requires a complete --resume source")
-        require(args.validator_algorithm is None and args.proof_kind is None,
-                "history copies retain the source scheme and proof kind")
+        require(args.validator_algorithm is None and args.proof_kind is None and args.wallet_signer is None,
+                "history copies retain the source scheme, proof kind and wallet signer")
         with history_copy(binary, root, args.history_after_advance) as target:
             with (target / "run.lock").open("a+b") as lock:
                 fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                case = Case(binary, target, True, args.validator_algorithm, args.proof_kind)
+                case = Case(binary, target, True, args.validator_algorithm, args.proof_kind, args.wallet_signer)
                 try:
                     case.check_scheme()
                     case.history_after_advance()
@@ -747,7 +810,7 @@ def main():
     require(not any(p.is_symlink() for p in root.rglob("*")), "case contains symbolic links")
     with (root / "run.lock").open("a+b") as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        case = Case(binary, root, args.resume, args.validator_algorithm, args.proof_kind)
+        case = Case(binary, root, args.resume, args.validator_algorithm, args.proof_kind, args.wallet_signer)
         try:
             require(not args.mixed_weighted or not args.resume or case.report.get("mixedWeighted"),
                     "cannot add mixed authorities to an existing case")

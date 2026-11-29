@@ -2154,6 +2154,26 @@ the authentic wallet block. The expected cryptographic refusal follows the
 artifact's proof kind: a mixed committee does not turn a sender/proposer
 artifact into a quorum signature decoder proof.
 
+To pay from the funded ML-DSA-65 co-authority while the SLH primary proposes,
+select that wallet explicitly in a new case:
+
+```sh
+python3 tools/check-live-wallet-quorum.py \
+  target/release/shell-node live-mldsa-sender-slh-proposer-case \
+  --mixed-weighted --wallet-signer cosigner --proof-kind sender-proposer \
+  --stop-after-partial
+python3 tools/check-live-wallet-quorum.py \
+  target/release/shell-node live-mldsa-sender-slh-proposer-case --resume
+```
+
+The wallet signer is retained with the source and cannot change on resume.
+The co-authority pays the transfer value and effective fee and advances its
+nonce; the SLH proposer receives the fee. Both authority signatures are still
+required for Native finality. The sender/proposer artifact must prove the
+actual wallet sender and proposer signatures; the co-authority's QC signature
+alone does not establish a wallet signature proof. Existing cases without a
+saved wallet selection continue to pay from the primary validator.
+
 If initialization stopped after all keys were generated but before genesis,
 resume the same directory: recorded successful generation and current inspected
 addresses must agree before those keys are reused. Incomplete or unrecognized

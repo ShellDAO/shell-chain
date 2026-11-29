@@ -31,11 +31,12 @@ def inner_error(case):
             if case.proof_kind == "quorum" and case.report.get("mixedWeighted") else INNER_ERROR)
 
 
-def unchanged_cosigner(case, endpoint):
+def unchanged_cosigner(case, endpoint, initial=False):
     if case.report.get("mixedWeighted"):
         account = [case.rpc(endpoint, method, [case.report["cosigner"], "latest"])
                    for method in ["eth_getBalance", "eth_getTransactionCount"]]
-        require(account == [hex(wallet.INITIAL), "0x0"], "peer proof changed co-authority account")
+        expected = [hex(wallet.INITIAL), "0x0"] if initial else case.expected_co_state()
+        require(account == expected, "peer proof changed co-authority account")
         return account
 
 
@@ -48,7 +49,7 @@ def unchanged_genesis(case, endpoint):
     require(case.rpc(endpoint, "eth_getTransactionReceipt", [case.report["transaction"]]) is None
             and case.rpc(endpoint, "eth_getBlockByNumber", ["0x1", False]) is None,
             "bad proof published a canonical block or receipt")
-    unchanged_cosigner(case, endpoint)
+    unchanged_cosigner(case, endpoint, initial=True)
     return snapshot
 
 
@@ -128,7 +129,7 @@ def exercise(case, manifest, payload):
             case.report["peerFetch"] = case.rpc(endpoint, "admin_canonicalProofFetchStatus", [case.report["badProofId"]])
             require(case.snapshot(endpoint, "0x0") == baseline, "failed peer proof wrote Native state")
             case.report["freshGenesis"] = unchanged_genesis(case, endpoint)
-            case.report["freshCosigner"] = unchanged_cosigner(case, endpoint)
+            case.report["freshCosigner"] = unchanged_cosigner(case, endpoint, initial=True)
             case.save()
         with case.node("control", bootnode=address) as (endpoint, receiver):
             case.wait(lambda: case.rpc(endpoint, "eth_blockNumber") == "0x1", receiver)
@@ -152,7 +153,8 @@ def exercise(case, manifest, payload):
         cold = check_failure(case, endpoint, admission)
         require(cold == case.report["peerRejectedIntake"], "cold failure metadata unexpectedly changed")
         require(unchanged_genesis(case, endpoint) == case.report["freshGenesis"], "cold rejected receiver changed Native0")
-        require(unchanged_cosigner(case, endpoint) == case.report["freshCosigner"], "cold co-authority account changed")
+        require(unchanged_cosigner(case, endpoint, initial=True) == case.report["freshCosigner"],
+                "cold co-authority account changed")
         case.save()
     if mixed:
         with case.node("control") as (endpoint, receiver):
@@ -376,6 +378,7 @@ def recover(case, provider_case, crash_after_claim=False):
             actual = case.snapshot(endpoint)
             case.check_state(actual)
             require(actual == case.report["liveState"], "recovered Native receipts/accounts differ from independent original")
+            unchanged_cosigner(case, endpoint)
             verified = case.rpc(endpoint, "admin_canonicalProofStatus", [good_id])
             require(verified["state"] == "verified" and verified["result"]
                     and verified["verificationAttempts"] == (2 if crash_after_claim else 1),
@@ -394,6 +397,7 @@ def recover(case, provider_case, crash_after_claim=False):
                 "recovery changed authentic provider proof metadata")
     with case.node("receiver", admission=True) as (endpoint, child):
         require(case.snapshot(endpoint) == case.report["recoveredNative"], "recovered Native state lost on cold restart")
+        unchanged_cosigner(case, endpoint)
         admission = case.rpc(endpoint, "admin_canonicalProofAdmission", [case.report["blockHash"]])
         require(admission == case.report["recoveredAdmission"], "cold recovered candidate changed")
         require(case.rpc(endpoint, "admin_canonicalProofStatus", [good_id]) == case.report["recoveredVerified"]
