@@ -28,7 +28,79 @@ def payload_hash(data):
     return "0x" + blake3.blake3(data).hexdigest()
 
 
-def mutate(payload, co_entry=None):
+def mutate(payload, co_entry=None, sender_entry=None):
+    sender_prefix = b"\0canonical-proof/cbor/v6/"
+    if payload.startswith(sender_prefix):
+        require(sender_entry is not None, "actual ML-DSA wallet sender binding required")
+        encoded = payload[len(sender_prefix):]
+        frame = cbor2.loads(encoded)
+        require(cbor2.dumps(frame) == encoded and frame["format_version"] == 6
+                and frame["proof_version"] == 5 and len(frame["transactions"]) == 1
+                and frame["proposer"] is None and frame["slh_proposer"],
+                "canonical ML-DSA sender/SLH proposer frame required")
+
+        def certificate(reference):
+            require(isinstance(reference, dict) and set(reference) == {"$certificate"},
+                    "wallet proof certificate reference required")
+            index = reference["$certificate"]
+            require(type(index) is int and 0 <= index < len(frame["certificates"]),
+                    "wallet proof certificate index out of range")
+            item = frame["certificates"][index]
+            require(item["hash"] == blake3.blake3(item["data"]).digest(),
+                    "wallet proof certificate hash mismatch")
+            value = cbor2.loads(item["data"])
+            require(cbor2.dumps(value) == item["data"], "wallet certificate CBOR roundtrip mismatch")
+            return index, value
+
+        template = json.loads(frame["transactions"][0])
+        signature = template["signature"]
+        transaction = signature["transaction"]
+        equation = transaction["signature"]["equation"]
+        _, key = certificate(equation["key"])
+        _, key_hash = certificate(transaction["public_key_hash"])
+        _, signing_hash = certificate(transaction["signing_hash"])
+        _, transaction_id = certificate(signature["transaction_id"])
+        index, decoder = certificate(equation["signature"])
+        public_key = bytes(key["public_key"])
+        identity = (b"PQTX_IDENTITY_V1" + bytes.fromhex(sender_entry["address"].removeprefix("0x"))
+                    + bytes(signing_hash["output"]))
+        require(len(public_key) == 1952 and public_key == bytes(sender_entry["publicKey"])
+                and bytes(key_hash["message"]) == public_key
+                and bytes(key_hash["output"]) == blake3.blake3(public_key).digest()
+                and bytes(signing_hash["output"]) == blake3.blake3(bytes(signing_hash["message"])).digest()
+                and bytes(transaction_id["message"]) == identity
+                and "0x" + blake3.blake3(identity).hexdigest() == sender_entry["transaction"]
+                and bytes(transaction_id["output"]) == blake3.blake3(identity).digest()
+                and decoder["version"] == 1 and len(decoder["signature"]) == 3309,
+                "actual ML-DSA wallet key/signing message/transaction mismatch")
+        proof = decoder["proof_bytes"]
+        require(isinstance(proof, bytes) and 8 < len(proof) <= 1_048_576,
+                "bounded wallet decoder proof required")
+        altered = bytearray(proof)
+        altered[-1] ^= 1
+        decoder["proof_bytes"] = bytes(altered)
+        item = frame["certificates"][index]
+        before_data, before_hash = item["data"], item["hash"]
+        item["data"] = cbor2.dumps(decoder)
+        item["hash"] = blake3.blake3(item["data"]).digest()
+        after_hash = item["hash"]
+        changed = sender_prefix + cbor2.dumps(frame)
+        decoder["proof_bytes"] = proof
+        require(cbor2.dumps(decoder) == before_data, "mutation changed another wallet proof field")
+        item["data"], item["hash"] = before_data, before_hash
+        require(cbor2.dumps(frame) == encoded and len(changed) == len(payload) and changed != payload,
+                "wallet mutation changed another frame field or geometry")
+        return changed, {"certificate": index, "path": ["proof_bytes"],
+                         "walletProofPath": ["transactions", 0, "signature", "transaction",
+                                             "signature", "equation", "signature"],
+                         "walletSender": sender_entry["address"], "transaction": sender_entry["transaction"],
+                         "innerProofBytes": len(proof), "changedOffset": len(proof) - 1,
+                         "beforeByte": proof[-1], "afterByte": altered[-1],
+                         "beforeCertificateHash": "0x" + before_hash.hex(),
+                         "afterCertificateHash": "0x" + after_hash.hex(),
+                         "mutation": "one bit in Winterfell serialized trailing u64 wallet decoder proof nonce",
+                         "expectedVerifierError": "signature encoding: decoder verification: QuerySeedProofOfWorkVerificationFailed",
+                         "frame": sender_prefix.decode("ascii")}
     quorum_prefix = b"\0commit-quorum/cbor/v2/"
     if payload.startswith(quorum_prefix):
         require(co_entry is not None, "actual mixed co-authority binding required")
@@ -166,7 +238,15 @@ def exercise(case):
                 require(signature["sig_type"] == "MlDsa65", "actual ML-DSA co-authority signature required")
                 co_entry = {"address": case.report["cosigner"],
                             "publicKey": list(bytes.fromhex(key.removeprefix("0x"))), "signature": signature["data"]}
-            changed, observation = mutate(payload, co_entry)
+            sender_entry = None
+            if payload.startswith(b"\0canonical-proof/cbor/v6/"):
+                sender = case.report[case.wallet_signer]
+                require(case.report["liveState"]["receipts"][0]["from"] == sender,
+                        "wallet signer differs from actual source transaction")
+                key = json.loads((case.root / (case.wallet_signer + ".json")).read_text())["public_key"]
+                sender_entry = {"address": sender, "publicKey": list(bytes.fromhex(key.removeprefix("0x"))),
+                                "transaction": case.report["transaction"]}
+            changed, observation = mutate(payload, co_entry, sender_entry)
             mutated_file.write_bytes(changed)
             case.report["mutation"] = observation
             case.save()

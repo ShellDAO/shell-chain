@@ -2174,6 +2174,34 @@ actual wallet sender and proposer signatures; the co-authority's QC signature
 alone does not establish a wallet signature proof. Existing cases without a
 saved wallet selection continue to pay from the primary validator.
 
+After completing advanced history for this wallet, close its processes and
+check the ML-DSA wallet proof in a separate directory:
+
+```sh
+python3 tools/check-live-wallet-quorum.py \
+  target/release/shell-node live-mldsa-sender-slh-proposer-case --resume \
+  --history-after-advance live-mldsa-sender-history-case
+python3 tools/check-live-wallet-tamper.py \
+  target/release/shell-node live-mldsa-sender-history-case \
+  live-mldsa-sender-tamper-case
+```
+
+For canonical CBOR v6, the tamper entry follows the transaction template's
+wallet signature decoder reference and checks the actual wallet public key,
+signing message hash and transaction identity before changing one proof bit.
+It preserves the signature, public inputs, transaction template and SLH
+proposer proof, then recomputes the certificate and payload hashes. The full
+upload must reach Ready before hot verification and a separate process after
+restart both reject the inner ML-DSA decoder proof. The authentic historical
+proof, current Native state, wallet balances, fees and nonces must stay intact.
+Use the same command to resume an interrupted check; it retains its source,
+payloads and receipts and exits unsuccessfully if an assertion fails.
+
+This v6 case covers the wallet decoder. The v11/v12 sender/proposer checks
+cover SLH compression, and the mixed quorum v2 check covers the co-authority
+decoder. Peer delivery and interrupted verification of the v6 wallet mutation
+require their own acceptance evidence.
+
 If initialization stopped after all keys were generated but before genesis,
 resume the same directory: recorded successful generation and current inspected
 addresses must agree before those keys are reused. Incomplete or unrecognized
