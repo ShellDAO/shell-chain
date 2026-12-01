@@ -284,7 +284,7 @@ For validator or read-only node operations, see the [Testnet Operator Guide](TES
 - **Run a multi-node testnet:** See the [Testnet Operator Guide](TESTNET_OPERATOR_GUIDE.md) for systemd-based validator setup with monitoring.
 - **Choose a storage profile:** `--storage-profile archive` (full history), `full` (default — TX history forever, STARK replaces PQ witnesses), or `light` (~2 h rolling window). See [Block Pruning & Compression](BLOCK_PRUNING_AND_COMPRESSION.md).
 - **Deploy smart contracts:** See [Smart Contract Guide](SMART_CONTRACT_GUIDE.md) for deploying Solidity/Vyper contracts with Hardhat or Foundry.
-- **Full API reference:** See [JSON-RPC API Reference](JSON_RPC_API.md) for all 79 RPC methods.
+- Browse the [RPC method list](rpc-reference.md) by namespace.
 - **Understand the cryptography:** See [PQ Crypto Guide](PQ_CRYPTO_GUIDE.md) for details on ML-DSA-65, key formats, and quantum resistance.
 - **Deploy a contract:** Use `shell-node tx deploy --code 0x... --keystore my-key.json`.
 - **Make a read-only call:** Use `shell-node tx call --to 0x<CONTRACT_ADDRESS_64_HEX> --data 0x...`.
