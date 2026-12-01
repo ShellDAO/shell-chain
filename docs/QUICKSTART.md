@@ -153,7 +153,16 @@ You should see log output showing blocks being produced every 2 seconds. `--max-
 
 ## 5. Check block height
 
-Open a new terminal and query the node:
+Leave the node running. Open a second terminal in the repository directory
+that contains `my-key.json`. Set up the CLI path and the funded address in this
+terminal for the queries below.
+
+```bash
+export PATH="$PWD/target/release:$PATH"
+ADDR=$(shell-node key inspect my-key.json | awk '/Address:/ {print $2}')
+```
+
+Query the block height:
 
 ```bash
 curl -s http://localhost:8545 \
