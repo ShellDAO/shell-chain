@@ -196,7 +196,7 @@ curl -s http://localhost:8545 \
   -d "{\"jsonrpc\":\"2.0\",\"method\":\"eth_getBalance\",\"params\":[\"$ADDR\",\"latest\"],\"id\":1}"
 ```
 
-Expected result: `"0x3635c9adc5dea00000"` (1,000 ETH).
+Expected result: `"0x3635c9adc5dea00000"` (1,000 SHELL).
 
 ---
 
@@ -212,7 +212,7 @@ chmod 600 recipient-key.json
 RECIPIENT=$(shell-node key inspect recipient-key.json | awk '/Address:/ {print $2}')
 ```
 
-Send 1 ETH (1000000000000000000 wei) from your funded account:
+Send 1 SHELL (1000000000000000000 wei) from your funded account:
 
 ```bash
 TX_HASH=$(shell-node tx send \
