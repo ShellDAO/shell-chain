@@ -497,7 +497,7 @@ Shell-Chain uses the **EIP-1559** gas model:
 
 ## Further Reading
 
-- [JSON-RPC API Reference](JSON_RPC_API.md) — Full list of all 79 RPC methods
+- [RPC method list by namespace](rpc-reference.md)
 - [PQ Crypto Guide](PQ_CRYPTO_GUIDE.md) — Post-quantum signature details
 - [Testnet Operator Guide](TESTNET_OPERATOR_GUIDE.md) — Running testnet nodes
 - [Quickstart Guide](QUICKSTART.md) — Get a node running in 5 minutes

@@ -1968,7 +1968,7 @@ Returns current consensus engine state.
 
 ## Method Summary
 
-For the canonical method list (currently 79 methods across `web3_`, `net_`, `eth_`, `debug_`, `trace_`, `evm_`, `shell_` namespaces), see `docs/rpc-reference.md`, which is auto-generated from `crates/rpc/src/api.rs`.
+The [RPC method list](rpc-reference.md) groups methods by namespace and is generated from `crates/rpc/src/api.rs`.
 
 ---
 
