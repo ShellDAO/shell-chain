@@ -9988,14 +9988,10 @@ mod tests {
             .unwrap()
             .contains("pubkey is not registered"));
         let block = &blocks[1];
-        for index in 0..block.transactions.len() {
-            let result = DebugApiServer::trace_transaction(
-                &handler,
-                block.transactions[index].hash().to_string(),
-                None,
-            )
-            .await
-            .unwrap();
+        for (index, tx) in block.transactions.iter().enumerate() {
+            let result = DebugApiServer::trace_transaction(&handler, tx.hash().to_string(), None)
+                .await
+                .unwrap();
             assert_eq!(result["failed"], false);
             if index < 2 {
                 assert_eq!(result["output"], format!("0x{:064x}", 1));
