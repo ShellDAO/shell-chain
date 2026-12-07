@@ -145,16 +145,21 @@ jobs:
           source scripts/supply-chain-tool-versions.sh
           cargo install cargo-deny --version "$CARGO_DENY_VERSION" --locked
       - name: Install cargo-audit
+        id: install_audit
         run: |
           source scripts/supply-chain-tool-versions.sh
           cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
       - name: Deny check (licenses, bans, advisories)
         run: cargo deny check
       - name: Audit vulnerabilities
+        if: ${{ !cancelled() && steps.install_audit.outcome == 'success' }}
         run: cargo audit
       - name: Audit fuzz dependencies
+        if: ${{ !cancelled() && steps.install_audit.outcome == 'success' }}
         run: cargo audit --file fuzz/Cargo.lock
       - name: Audit transaction generator dependencies
+        if: ${{ !cancelled() && steps.install_audit.outcome == 'success' }}
         run: cargo audit --file tools/tx-generator/Cargo.lock
       - name: Audit patched libp2p-yamux dependencies
+        if: ${{ !cancelled() && steps.install_audit.outcome == 'success' }}
         run: cargo audit --file deps/libp2p-yamux/Cargo.lock
