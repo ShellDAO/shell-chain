@@ -1217,10 +1217,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -6328,7 +6326,6 @@ version = "0.27.14"
 dependencies = [
  "alloy-rlp",
  "anyhow",
- "chrono",
  "clap",
  "csv",
  "hdrhistogram",
@@ -6340,6 +6337,7 @@ dependencies = [
  "shell-core",
  "shell-crypto",
  "shell-primitives",
+ "time",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6365,7 +6363,6 @@ name = "shell-multi-prover"
 version = "0.27.14"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "csv",
  "hdrhistogram",
@@ -6374,6 +6371,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shell-stark-prover",
+ "time",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -6501,7 +6499,6 @@ name = "shell-stark-bench"
 version = "0.27.14"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "csv",
  "hdrhistogram",
@@ -6510,6 +6507,7 @@ dependencies = [
  "serde_json",
  "shell-stark-prover",
  "sysinfo",
+ "time",
  "tracing",
  "tracing-subscriber",
 ]

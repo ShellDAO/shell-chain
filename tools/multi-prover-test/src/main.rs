@@ -31,8 +31,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../benchmark_utc.rs"]
+mod benchmark_utc;
+
 use anyhow::Result;
-use chrono::Utc;
 use clap::Parser;
 use csv::WriterBuilder;
 use hdrhistogram::Histogram;
@@ -368,7 +370,7 @@ async fn coordinator(
     start: Instant,
 ) -> Result<()> {
     std::fs::create_dir_all(&out_dir)?;
-    let ts = Utc::now().format("%Y%m%dT%H%M%S");
+    let ts = benchmark_utc::now_compact()?;
     let l1_path = out_dir.join(format!("l1_proofs_{ts}.csv"));
     let l2_path = out_dir.join(format!("l2_aggregations_{ts}.csv"));
 
@@ -449,7 +451,7 @@ async fn coordinator(
 
                         let elapsed_secs = start.elapsed().as_secs();
                         l2_csv.serialize(L2Record {
-                            timestamp_utc: Utc::now().to_rfc3339(),
+                            timestamp_utc: benchmark_utc::now_rfc3339()?,
                             elapsed_secs,
                             at_block: trigger.at_block,
                             window_start: window_start_block,
@@ -484,7 +486,7 @@ async fn coordinator(
                 };
 
                 l1_csv.serialize(L1Record {
-                    timestamp_utc: Utc::now().to_rfc3339(),
+                    timestamp_utc: benchmark_utc::now_rfc3339()?,
                     elapsed_secs: ev.elapsed_secs,
                     block_number: ev.block_number,
                     prover_id: ev.prover_id,

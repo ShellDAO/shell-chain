@@ -38,8 +38,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../benchmark_utc.rs"]
+mod benchmark_utc;
+
 use anyhow::Result;
-use chrono::Utc;
 use clap::Parser;
 use csv::WriterBuilder;
 use hdrhistogram::Histogram;
@@ -212,12 +214,10 @@ fn main() -> Result<()> {
     let duration = Duration::from_secs(cli.duration);
     let report_interval = Duration::from_secs(cli.report_interval);
 
-    let out_path = cli.out.unwrap_or_else(|| {
-        PathBuf::from(format!(
-            "stark-bench-{}.csv",
-            Utc::now().format("%Y%m%dT%H%M%S")
-        ))
-    });
+    let out_path = match cli.out {
+        Some(path) => path,
+        None => PathBuf::from(format!("stark-bench-{}.csv", benchmark_utc::now_compact()?)),
+    };
 
     info!("╔══════════════════════════════════════════════════════════╗");
     info!("║  Shell-chain STARK Block-Compression Soak Benchmark      ║");
@@ -328,7 +328,7 @@ fn main() -> Result<()> {
             0.0
         };
         csv_writer.serialize(Record {
-            timestamp_utc: Utc::now().to_rfc3339(),
+            timestamp_utc: benchmark_utc::now_rfc3339()?,
             elapsed_secs: elapsed.as_secs(),
             batch_size,
             prove_ms: prove_us as f64 / 1_000.0,

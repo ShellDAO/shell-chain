@@ -27,13 +27,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::Utc;
 use clap::Parser;
 use hdrhistogram::Histogram;
 use reqwest::Client;
 use serde_json::{json, Value};
+use time::{format_description::BorrowedFormatItem, macros::format_description, OffsetDateTime};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
+
+const REPORT_TIMESTAMP: &[BorrowedFormatItem<'_>] =
+    format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
+const RUN_TIMESTAMP: &[BorrowedFormatItem<'_>] =
+    format_description!("[year][month][day]_[hour][minute][second]");
 
 use shell_core::{SignedTransaction, Transaction};
 use shell_crypto::{DilithiumSigner, Signer};
@@ -375,11 +380,11 @@ impl MetricsCollector {
         self.errors += 1;
     }
 
-    fn flush(&mut self, report_interval: u64) -> PeriodMetrics {
+    fn flush(&mut self, report_interval: u64) -> AResult<PeriodMetrics> {
         let elapsed = self.period_start.elapsed().as_secs_f64();
         let tps = self.submitted as f64 / elapsed.max(0.001);
         let m = PeriodMetrics {
-            ts: Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+            ts: OffsetDateTime::now_utc().format(REPORT_TIMESTAMP)?,
             period_secs: report_interval,
             submitted: self.submitted,
             confirmed: 0, // filled later by block scanner
@@ -395,7 +400,7 @@ impl MetricsCollector {
         self.submitted = 0;
         self.errors = 0;
         self.period_start = Instant::now();
-        m
+        Ok(m)
     }
 }
 
@@ -446,7 +451,7 @@ async fn main() -> AResult<()> {
     let cli = Cli::parse();
     std::fs::create_dir_all(&cli.out_dir)?;
 
-    let run_id = Utc::now().format("%Y%m%d_%H%M%S").to_string();
+    let run_id = OffsetDateTime::now_utc().format(RUN_TIMESTAMP)?;
     let csv_path = cli.out_dir.join(format!("load-test-{run_id}.csv"));
     info!("Load test starting — run_id={run_id}");
     info!("RPC: {}", cli.rpc);
@@ -629,7 +634,7 @@ async fn main() -> AResult<()> {
 
         if Instant::now() >= period_end {
             let mut m = metrics.lock().await;
-            let pm = m.flush(report_interval);
+            let pm = m.flush(report_interval)?;
             drop(m);
 
             grand_submitted += pm.submitted;
@@ -678,7 +683,7 @@ async fn main() -> AResult<()> {
     // Final flush
     {
         let mut m = metrics.lock().await;
-        let pm = m.flush(report_interval);
+        let pm = m.flush(report_interval)?;
         if pm.submitted > 0 {
             grand_submitted += pm.submitted;
             grand_errors += pm.errors;
@@ -710,4 +715,20 @@ async fn main() -> AResult<()> {
     println!();
 
     Ok(())
+}
+
+#[cfg(test)]
+mod timestamp_tests {
+    use super::{REPORT_TIMESTAMP, RUN_TIMESTAMP};
+    use time::macros::datetime;
+
+    #[test]
+    fn preserves_report_and_run_timestamp_formats() {
+        let now = datetime!(2024-02-29 00:01:02.123 UTC);
+        assert_eq!(
+            now.format(REPORT_TIMESTAMP).unwrap(),
+            "2024-02-29T00:01:02Z"
+        );
+        assert_eq!(now.format(RUN_TIMESTAMP).unwrap(), "20240229_000102");
+    }
 }
