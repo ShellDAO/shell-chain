@@ -137,11 +137,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2.9.1
         with:
           workspaces: deps/libp2p-yamux
       # The root workspace excludes the vendored Yamux crate.
       - run: cargo test --locked --manifest-path deps/libp2p-yamux/Cargo.toml --test compliance
+      - run: cargo fmt --manifest-path deps/libp2p-yamux/Cargo.toml --check
+      - run: cargo clippy --locked --manifest-path deps/libp2p-yamux/Cargo.toml --all-targets -- -D warnings
 
   supply-chain:
     name: Supply Chain Security

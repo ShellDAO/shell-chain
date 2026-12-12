@@ -320,7 +320,7 @@ impl From<Error> for io::Error {
     fn from(err: Error) -> Self {
         match err.0 {
             yamux::ConnectionError::Io(e) => e,
-            e => io::Error::new(io::ErrorKind::Other, e),
+            e => io::Error::other(e),
         }
     }
 }
