@@ -34,6 +34,10 @@ export PATH="$PWD/target/release:$PATH"
 
 ## 2. Generate a validator key
 
+Use disposable keys for this local tutorial. The repository ignores newly
+created `.quickstart-password`, `my-key.json`, and `recipient-key.json` files
+at its root. These rules do not protect files that Git already tracks.
+
 Shell Chain uses ML-DSA-65 as its primary post-quantum signature scheme (see [PQ Crypto Guide](PQ_CRYPTO_GUIDE.md)). Generate a validator keypair:
 
 ```bash
@@ -153,7 +157,16 @@ You should see log output showing blocks being produced every 2 seconds. `--max-
 
 ## 5. Check block height
 
-Open a new terminal and query the node:
+Leave the node running. Open a second terminal in the repository directory
+that contains `my-key.json`. Set up the CLI path and the funded address in this
+terminal for the queries below.
+
+```bash
+export PATH="$PWD/target/release:$PATH"
+ADDR=$(shell-node key inspect my-key.json | awk '/Address:/ {print $2}')
+```
+
+Query the block height:
 
 ```bash
 curl -s http://localhost:8545 \
@@ -187,7 +200,7 @@ curl -s http://localhost:8545 \
   -d "{\"jsonrpc\":\"2.0\",\"method\":\"eth_getBalance\",\"params\":[\"$ADDR\",\"latest\"],\"id\":1}"
 ```
 
-Expected result: `"0x3635c9adc5dea00000"` (1,000 ETH).
+Expected result: `"0x3635c9adc5dea00000"` (1,000 SHELL).
 
 ---
 
@@ -203,7 +216,7 @@ chmod 600 recipient-key.json
 RECIPIENT=$(shell-node key inspect recipient-key.json | awk '/Address:/ {print $2}')
 ```
 
-Send 1 ETH (1000000000000000000 wei) from your funded account:
+Send 1 SHELL (1000000000000000000 wei) from your funded account:
 
 ```bash
 TX_HASH=$(shell-node tx send \
