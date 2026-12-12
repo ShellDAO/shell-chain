@@ -34,6 +34,10 @@ export PATH="$PWD/target/release:$PATH"
 
 ## 2. Generate a validator key
 
+Use disposable keys for this local tutorial. The repository ignores newly
+created `.quickstart-password`, `my-key.json`, and `recipient-key.json` files
+at its root. These rules do not protect files that Git already tracks.
+
 Shell Chain uses ML-DSA-65 as its primary post-quantum signature scheme (see [PQ Crypto Guide](PQ_CRYPTO_GUIDE.md)). Generate a validator keypair:
 
 ```bash
