@@ -107,9 +107,10 @@ async fn read_after_close() {
             assert_eq!(reply, b"PONG");
         },
         |mut stream| async move {
-            let mut message = [0; 4];
-            stream.read_exact(&mut message).await.unwrap();
-            assert_eq!(&message, b"PING");
+            // Wait for the peer's write half to close before sending the reply.
+            let mut message = Vec::new();
+            stream.read_to_end(&mut message).await.unwrap();
+            assert_eq!(message, b"PING");
             stream.write_all(b"PONG").await.unwrap();
             stream.close().await.unwrap();
         },
