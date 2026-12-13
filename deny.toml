@@ -46,6 +46,11 @@ deny = []
 skip = []
 skip-tree = []
 
+# Catch other dependencies re-enabling this backend via Cargo feature unification.
+[[bans.features]]
+crate = "pqcrypto-dilithium"
+deny = ["avx2"]
+
 [sources]
 # Only allow crates from crates.io and our own git sources.
 unknown-registry = "deny"
