@@ -53,7 +53,7 @@ shell-storage = { path = "crates/storage" }
 shell-consensus = { path = "crates/consensus" }
 pqcrypto-dilithium = "0.5"
 pqcrypto-traits = "0.3"
-fips204 = "0.4.6"
+fips204 = "0.5.2"
 fips205 = "0.4"
 bip39 = { version = "2", features = ["rand"] }
 rand_core = "0.6"
